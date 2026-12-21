@@ -434,24 +434,42 @@ function stripVTControlCharacters(str) {
   return str.replace(ANSI_PATTERN, "");
 }
 
+inspect.colors = ANSI_CODES;
+
 function styleText(fmt, text, options) {
   if (typeof text !== "string") throw new TypeError('The "text" argument must be of type string.');
+  if (options !== undefined && (options === null || typeof options !== "object")) {
+    throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "options" argument must be of type object.');
+  }
   const opts = options || {};
+  if (opts.validateStream !== undefined && typeof opts.validateStream !== "boolean") {
+    throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "options.validateStream" property must be of type boolean.');
+  }
   // Honour an explicitly non-TTY stream by returning the text unstyled, like Node. With no stream
   // hint we apply the codes (lumen has no reliable isTTY on its stdout wrapper).
   if (opts.stream && opts.stream.isTTY === false) return text;
   const formats = Array.isArray(fmt) ? fmt : [fmt];
+  const colors = inspect.colors;
   let open = "";
   let close = "";
+  const restoreByClose = new Map();
   for (const name of formats) {
-    const code = ANSI_CODES[name];
-    if (code === undefined) {
+    const code = Object.prototype.hasOwnProperty.call(colors, name) ? colors[name] : undefined;
+    if (!Array.isArray(code) || code.length < 2) {
       throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", `The argument 'format' must be a valid color/style. Received ${JSON.stringify(name)}`);
     }
-    open += `[${code[0]}m`;
-    close = `[${code[1]}m${close}`;
+    open += `\x1b[${code[0]}m`;
+    close = `\x1b[${code[1]}m${close}`;
+    restoreByClose.set(String(code[1]), code[0]);
   }
-  return `${open}${text}${close}`;
+  let body = text;
+  if (body.includes("\x1b[") && restoreByClose.size > 0) {
+    body = body.replace(/\x1b\[(\d+)m/g, (match, num) => {
+      const restore = restoreByClose.get(num);
+      return restore !== undefined ? `\x1b[${restore}m` : match;
+    });
+  }
+  return `${open}${body}${close}`;
 }
 
 // ---- toUSVString ------------------------------------------------------------------------------
