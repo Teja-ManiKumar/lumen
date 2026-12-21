@@ -1126,13 +1126,23 @@ __builtins.set("process", globalThis.process);
 // A minimal runner: tests execute eagerly and surface failures. lumen has no test-reporter
 // integration, so this is just enough for a module that imports node:test to load and run.
 {
+  const markFailed = (name, e) => {
+    console.error(`test "${name}" failed:`, e && e.message);
+    if (typeof process !== "undefined" && !process.exitCode) process.exitCode = 1;
+  };
   const test = (name, options, fn) => {
     const body = typeof options === "function" ? options : fn;
     try {
       const r = body && body({ name, diagnostic() {}, mock: test.mock });
-      return r && typeof r.then === "function" ? r : Promise.resolve();
+      if (r && typeof r.then === "function") {
+        return r.catch((e) => {
+          markFailed(name, e);
+          throw e;
+        });
+      }
+      return Promise.resolve();
     } catch (e) {
-      console.error(`test "${name}" failed:`, e && e.message);
+      markFailed(name, e);
       return Promise.reject(e);
     }
   };
