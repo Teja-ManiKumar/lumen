@@ -50,6 +50,7 @@ class WritableStreamDefaultWriter {
   write(chunk) {
     const s = this[kWS];
     if (!s) return Promise.reject(new TypeError("writer released"));
+    if (s._state === "closed") return Promise.reject(new TypeError("WritableStream is closed"));
     if (s._state === "errored") return Promise.reject(s._storedError);
     s._queueSize += 1;
     s._writeChain = s._writeChain.then(

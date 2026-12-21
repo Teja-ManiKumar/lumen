@@ -320,17 +320,31 @@ class ReadableStream {
     return Promise.resolve(undefined);
   }
   async pipeTo(dest, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
     const reader = this.getReader();
     const writer = dest.getWriter();
+    let failed = false;
     try {
+      if (dest._state === "closed") {
+        const err = new TypeError("Destination WritableStream is closed");
+        if (!opts.preventCancel) await reader.cancel(err).catch(() => {});
+        failed = true;
+        throw err;
+      }
+      if (dest._state === "errored" || dest._state === "erroring") {
+        const err = dest._storedError;
+        if (!opts.preventCancel) await reader.cancel(err).catch(() => {});
+        failed = true;
+        throw err;
+      }
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         await writer.write(value);
       }
-      if (!options.preventClose) await writer.close();
+      if (!opts.preventClose) await writer.close();
     } catch (e) {
-      if (!options.preventAbort) await writer.abort(e).catch(() => {});
+      if (!failed && !opts.preventAbort) await writer.abort(e).catch(() => {});
       throw e;
     } finally {
       reader.releaseLock();
