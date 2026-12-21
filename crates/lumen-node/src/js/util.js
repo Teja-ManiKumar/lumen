@@ -672,30 +672,30 @@ function isOptionLikeValue(value) {
 
 function tokenizeArgs(args, options) {
   const tokens = [];
-  const remaining = args.slice();
-  let groupCount = 0;
+  const remaining = args.map((arg, index) => ({ arg, index, fromGroup: false }));
   while (remaining.length > 0) {
-    const arg = remaining.shift();
-    const nextArg = remaining[0];
-    let index = args.length - remaining.length - 1 - groupCount;
+    const { arg, index, fromGroup } = remaining.shift();
+    const nextEntry = remaining[0];
 
-    if (arg === "--") {
+    if (!fromGroup && arg === "--") {
       tokens.push({ kind: "option-terminator", index });
-      for (const rest of remaining) tokens.push({ kind: "positional", index: ++index, value: rest });
+      for (const rest of remaining) tokens.push({ kind: "positional", index: rest.index, value: rest.arg });
       break;
     }
 
-    const isShort = arg.length >= 2 && arg[0] === "-" && arg[1] !== "-";
-    const isLong = arg.length > 2 && arg[0] === "-" && arg[1] === "-";
+    const isShort = fromGroup
+      ? arg.length >= 2 && arg[0] === "-"
+      : arg.length >= 2 && arg[0] === "-" && arg[1] !== "-";
+    const isLong = !fromGroup && arg.length > 2 && arg[0] === "-" && arg[1] === "-";
 
     if (isShort && arg.length === 2) {
-      // lone short option: -f
+      // lone short option: -f (or a '-' expanded from inside a short option group)
       const short = arg[1];
       const long = findLongFromShort(short, options) ?? short;
       let value;
       let inlineValue;
-      if (optionType(long, options) === "string" && nextArg !== undefined) {
-        value = remaining.shift();
+      if (optionType(long, options) === "string" && nextEntry !== undefined) {
+        value = remaining.shift().arg;
         inlineValue = false;
       }
       tokens.push({ kind: "option", name: long, rawName: arg, index, value, inlineValue });
@@ -710,20 +710,19 @@ function tokenizeArgs(args, options) {
         tokens.push({ kind: "option", name: firstLong, rawName: `-${firstShort}`, index, value: arg.slice(2), inlineValue: true });
         continue;
       }
-      // short option group: expand and reprocess
+      // short option group: expand and reprocess with original index preserved
       const expanded = [];
       for (let c = 1; c < arg.length; c++) {
         const short = arg[c];
         const long = findLongFromShort(short, options);
         if (optionType(long, options) !== "string" || c === arg.length - 1) {
-          expanded.push(`-${short}`);
+          expanded.push({ arg: `-${short}`, index, fromGroup: true });
         } else {
-          expanded.push(`-${arg.slice(c)}`);
+          expanded.push({ arg: `-${arg.slice(c)}`, index, fromGroup: true });
           break;
         }
       }
       remaining.unshift(...expanded);
-      groupCount += expanded.length - 1;
       continue;
     }
 
@@ -733,8 +732,8 @@ function tokenizeArgs(args, options) {
         const long = arg.slice(2);
         let value;
         let inlineValue;
-        if (optionType(long, options) === "string" && nextArg !== undefined) {
-          value = remaining.shift();
+        if (optionType(long, options) === "string" && nextEntry !== undefined) {
+          value = remaining.shift().arg;
           inlineValue = false;
         }
         tokens.push({ kind: "option", name: long, rawName: arg, index, value, inlineValue });
