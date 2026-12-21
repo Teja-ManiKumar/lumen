@@ -479,10 +479,10 @@ function bytesEqual(a, b) {
   return true;
 }
 
-function deepStrictEqual(a, b, seen) {
+function deepStrictEqual(a, b, seen, skipPrototype) {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  if (!skipPrototype && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
 
   const tag = tagOf(a);
   if (tag !== tagOf(b)) return false;
@@ -508,7 +508,7 @@ function deepStrictEqual(a, b, seen) {
   if (ArrayBuffer.isView(a) && tag !== "DataView") {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
-      if (!deepStrictEqual(a[i], b[i], seen)) return false;
+      if (!deepStrictEqual(a[i], b[i], seen, skipPrototype)) return false;
     }
   } else if (tag === "DataView") {
     if (!bytesEqual(new Uint8Array(a.buffer, a.byteOffset, a.byteLength), new Uint8Array(b.buffer, b.byteOffset, b.byteLength))) {
@@ -520,13 +520,13 @@ function deepStrictEqual(a, b, seen) {
     const bRemaining = new Set(b.keys());
     for (const [k, v] of a) {
       if (b.has(k)) {
-        if (!deepStrictEqual(v, b.get(k), seen)) return false;
+        if (!deepStrictEqual(v, b.get(k), seen, skipPrototype)) return false;
         bRemaining.delete(k);
       } else {
         // Object key: find a structurally-equal, not-yet-matched key in b.
         let matched = false;
         for (const bk of bRemaining) {
-          if (deepStrictEqual(k, bk, seen) && deepStrictEqual(v, b.get(bk), seen)) {
+          if (deepStrictEqual(k, bk, seen, skipPrototype) && deepStrictEqual(v, b.get(bk), seen, skipPrototype)) {
             bRemaining.delete(bk);
             matched = true;
             break;
@@ -545,7 +545,7 @@ function deepStrictEqual(a, b, seen) {
       } else {
         let matched = false;
         for (const bv of bRemaining) {
-          if (deepStrictEqual(v, bv, seen)) {
+          if (deepStrictEqual(v, bv, seen, skipPrototype)) {
             bRemaining.delete(bv);
             matched = true;
             break;
@@ -561,13 +561,16 @@ function deepStrictEqual(a, b, seen) {
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
     if (!Object.prototype.propertyIsEnumerable.call(b, key)) return false;
-    if (!deepStrictEqual(a[key], b[key], seen)) return false;
+    if (!deepStrictEqual(a[key], b[key], seen, skipPrototype)) return false;
   }
   return true;
 }
 
-function isDeepStrictEqual(a, b) {
-  return deepStrictEqual(a, b, new Map());
+function isDeepStrictEqual(a, b, skipPrototype = false) {
+  if (typeof skipPrototype !== "boolean") {
+    throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "skipPrototype" argument must be of type boolean.');
+  }
+  return deepStrictEqual(a, b, new Map(), skipPrototype);
 }
 
 // ---- AbortSignal helpers ----------------------------------------------------------------------
