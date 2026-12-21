@@ -502,7 +502,7 @@ fn op_copy_file(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value, Va
 fn op_readdir_types(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value, Value> {
     let p = arg_path(ctx, args)?;
     let entries = std::fs::read_dir(&p).map_err(|e| fs_error(ctx, "scandir", &p, &e))?;
-    let mut items = Vec::new();
+    let mut entries_list = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let kind = match entry.file_type() {
@@ -511,9 +511,13 @@ fn op_readdir_types(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value
             Ok(ft) if ft.is_file() => "file",
             _ => "other",
         };
-        let pair = ctx.make_array(vec![Value::from_string(name), Value::str(kind)]);
-        items.push(pair);
+        entries_list.push((name, kind));
     }
+    entries_list.sort_by(|a, b| a.0.cmp(&b.0));
+    let items = entries_list
+        .into_iter()
+        .map(|(name, kind)| ctx.make_array(vec![Value::from_string(name), Value::str(kind)]))
+        .collect();
     Ok(ctx.make_array(items))
 }
 
