@@ -220,6 +220,46 @@ class Buffer extends Uint8Array {
     this[o + 3] = (v >>> 24) & 0xff;
     return o + 4;
   }
+  writeBigUInt64LE(value, offset = 0) {
+    if (typeof value !== "bigint") {
+      const err = new TypeError(`The "value" argument must be of type bigint. Received type ${typeof value}`);
+      err.code = "ERR_INVALID_ARG_TYPE";
+      throw err;
+    }
+    if (value < 0n || value > 0xffffffffffffffffn) {
+      const err = new RangeError(
+        `The value of "value" is out of range. It must be >= 0n and <= 18446744073709551615n. Received ${value}n`,
+      );
+      err.code = "ERR_OUT_OF_RANGE";
+      throw err;
+    }
+    if (typeof offset !== "number") {
+      const err = new TypeError(`The "offset" argument must be of type number. Received type ${typeof offset}`);
+      err.code = "ERR_INVALID_ARG_TYPE";
+      throw err;
+    }
+    if (!Number.isInteger(offset) || offset < 0 || offset > this.length - 8) {
+      const err = new RangeError(
+        `The value of "offset" is out of range. It must be >= 0 and <= ${this.length - 8}. Received ${offset}`,
+      );
+      err.code = "ERR_OUT_OF_RANGE";
+      throw err;
+    }
+    let lo = Number(value & 0xffffffffn);
+    let hi = Number((value >> 32n) & 0xffffffffn);
+    this[offset] = lo & 0xff;
+    this[offset + 1] = (lo >>> 8) & 0xff;
+    this[offset + 2] = (lo >>> 16) & 0xff;
+    this[offset + 3] = (lo >>> 24) & 0xff;
+    this[offset + 4] = hi & 0xff;
+    this[offset + 5] = (hi >>> 8) & 0xff;
+    this[offset + 6] = (hi >>> 16) & 0xff;
+    this[offset + 7] = (hi >>> 24) & 0xff;
+    return offset + 8;
+  }
+  writeBigUint64LE(value, offset = 0) {
+    return this.writeBigUInt64LE(value, offset);
+  }
 }
 
 // Node deprecated SlowBuffer (it used to return an un-pooled Buffer); we never pool, so it is just
