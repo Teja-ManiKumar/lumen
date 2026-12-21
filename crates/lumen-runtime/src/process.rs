@@ -94,8 +94,9 @@ const JS_INIT: &str = r#"(() => {
   });
 
   const makeStream = (writeFn, fd) => ({
-    write(chunk) { writeFn(chunk); return true; },
-    end(chunk) { if (chunk != null) writeFn(chunk); return this; },
+    bytesWritten: 0,
+    write(chunk) { this.bytesWritten += writeFn(chunk); return true; },
+    end(chunk) { if (chunk != null) this.bytesWritten += writeFn(chunk); return this; },
     isTTY: false,
     fd,
     columns: 80,
@@ -333,9 +334,13 @@ fn write_raw(ctx: &mut Ctx, args: &[Value], to_err: bool) -> Result<Value, Value
         &mut sinks.out
     };
     // A broken pipe shouldn't crash the runtime (matches console's behavior).
-    let _ = sink.write_all(&bytes);
+    let written = if sink.write_all(&bytes).is_ok() {
+        bytes.len()
+    } else {
+        0
+    };
     let _ = sink.flush();
-    Ok(Value::Undefined)
+    Ok(Value::Num(written as f64))
 }
 
 /// `[seconds, nanoseconds]` elapsed since process start, from a monotonic clock (Node's
