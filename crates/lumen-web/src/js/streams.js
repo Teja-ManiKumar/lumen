@@ -320,19 +320,64 @@ class ReadableStream {
     return Promise.resolve(undefined);
   }
   async pipeTo(dest, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const signal = opts.signal;
     const reader = this.getReader();
     const writer = dest.getWriter();
+    let aborted = false;
+    let abortReason;
+    let resolveAbort;
+    const abortPromise = signal
+      ? new Promise((resolve) => {
+          resolveAbort = () => resolve({ __pipetoAborted: true });
+        })
+      : null;
+    const onAbort = signal
+      ? () => {
+          aborted = true;
+          abortReason = signal.reason;
+          // Defer one microtask so synchronous enqueues from later abort listeners
+          // win Promise.race and are written before cancellation runs.
+          Promise.resolve().then(resolveAbort);
+        }
+      : null;
+
+    const cleanupForAbort = async (reason) => {
+      const tasks = [];
+      if (!opts.preventCancel) tasks.push(reader.cancel(reason).catch(() => {}));
+      if (!opts.preventAbort) tasks.push(writer.abort(reason).catch(() => {}));
+      await Promise.all(tasks);
+    };
+
     try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        await writer.write(value);
+      if (signal) {
+        if (signal.aborted) {
+          await cleanupForAbort(signal.reason);
+          throw signal.reason;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
       }
-      if (!options.preventClose) await writer.close();
+      for (;;) {
+        if (aborted) {
+          await cleanupForAbort(abortReason);
+          throw abortReason;
+        }
+        const readPromise = reader.read();
+        const step = abortPromise ? await Promise.race([readPromise, abortPromise]) : await readPromise;
+        if (step && step.__pipetoAborted) {
+          readPromise.catch(() => {});
+          await cleanupForAbort(abortReason);
+          throw abortReason;
+        }
+        if (step.done) break;
+        await writer.write(step.value);
+      }
+      if (!opts.preventClose) await writer.close();
     } catch (e) {
-      if (!options.preventAbort) await writer.abort(e).catch(() => {});
+      if (!aborted && !opts.preventAbort) await writer.abort(e).catch(() => {});
       throw e;
     } finally {
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
       reader.releaseLock();
       writer.releaseLock();
     }
