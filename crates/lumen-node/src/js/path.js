@@ -29,6 +29,23 @@ function makePath(sep, isWin) {
   const GLOBSTAR = Symbol("globstar");
   const escRe = (ch) => (".*+?^${}()|[]\\".includes(ch) ? "\\" + ch : ch);
 
+  const POSIX_CLASSES = {
+    alnum: "A-Za-z0-9",
+    alpha: "A-Za-z",
+    ascii: "\\x00-\\x7f",
+    blank: " \\t",
+    cntrl: "\\x00-\\x1f\\x7f",
+    digit: "0-9",
+    graph: "\\x21-\\x7e",
+    lower: "a-z",
+    print: "\\x20-\\x7e",
+    punct: "!\"#$%&'()*+,\\-./:;<=>?@[\\\\\\]^_`{|}~",
+    space: " \\t\\r\\n\\v\\f",
+    upper: "A-Z",
+    word: "A-Za-z0-9_",
+    xdigit: "0-9A-Fa-f",
+  };
+
   function segToRegExp(seg) {
     let re = "";
     let braceDepth = 0;
@@ -38,13 +55,31 @@ function makePath(sep, isWin) {
       if (c === "*") { re += "[^/]*"; i++; continue; }
       if (c === "?") { re += "[^/]"; i++; continue; }
       if (c === "[") {
-        const close = seg.indexOf("]", i + 2); // first ']' is literal when the class would be empty
-        if (close < 0) { re += "\\["; i++; continue; }
-        let cls = seg.slice(i + 1, close);
+        let j = i + 1;
         let neg = false;
-        if (cls[0] === "!" || cls[0] === "^") { neg = true; cls = cls.slice(1); }
-        re += "[" + (neg ? "^" : "") + cls.replace(/[\\\]^]/g, "\\$&") + "]";
-        i = close + 1;
+        if (seg[j] === "!" || seg[j] === "^") { neg = true; j++; }
+        let body = "";
+        let closed = false;
+        const start = j;
+        while (j < seg.length) {
+          if (seg[j] === "[" && seg[j + 1] === ":") {
+            const endPosix = seg.indexOf(":]", j + 2);
+            if (endPosix >= 0) {
+              const name = seg.slice(j + 2, endPosix);
+              if (Object.prototype.hasOwnProperty.call(POSIX_CLASSES, name)) {
+                body += POSIX_CLASSES[name];
+                j = endPosix + 2;
+                continue;
+              }
+            }
+          }
+          if (seg[j] === "]" && j > start) { closed = true; break; }
+          body += "\\]^".includes(seg[j]) ? "\\" + seg[j] : seg[j];
+          j++;
+        }
+        if (!closed) { re += "\\["; i++; continue; }
+        re += "[" + (neg ? "^" : "") + body + "]";
+        i = j + 1;
         continue;
       }
       if (c === "{" && /^[^}]*,[^}]*}/.test(seg.slice(i + 1))) { braceDepth++; re += "(?:"; i++; continue; }
