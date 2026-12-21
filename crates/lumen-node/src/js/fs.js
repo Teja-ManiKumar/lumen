@@ -478,28 +478,34 @@ const pathMod = () => __builtins.get("path");
 function cpSyncImpl(src, dest, opts) {
   const o = opts || {};
   const p = pathMod();
+  const force = o.force ?? true;
+  const srcPath = toPath(src);
+  const destPath = toPath(dest);
   const srcStat = o.dereference ? nodeFs.statSync(src) : nodeFs.lstatSync(src);
+  if (o.filter && !o.filter(srcPath, destPath)) return;
   if (srcStat.isDirectory()) {
     if (!o.recursive) throw fsError("EISDIR", "cp", src, "recursive option not set for a directory");
     nodeFs.mkdirSync(dest, { recursive: true });
-    for (const entry of __fs_native.readdirSync(toPath(src))) {
-      cpSyncImpl(p.join(toPath(src), entry), p.join(toPath(dest), entry), o);
+    for (const entry of __fs_native.readdirSync(srcPath)) {
+      cpSyncImpl(p.join(srcPath, entry), p.join(destPath, entry), o);
     }
     return;
   }
+  const destExists = nodeFs.lstatSync(dest, { throwIfNoEntry: false }) !== undefined;
+  if (!force && destExists) {
+    if (o.errorOnExist) {
+      throw fsError("ERR_FS_CP_EEXIST", "cp", destPath, "destination already exists");
+    }
+    return;
+  }
+  const parent = p.dirname(destPath);
+  if (parent && parent !== ".") { try { nodeFs.mkdirSync(parent, { recursive: true }); } catch {} }
   if (srcStat.isSymbolicLink() && !o.dereference) {
     const target = nodeFs.readlinkSync(src);
-    try { nodeFs.unlinkSync(dest); } catch {}
+    if (destExists) { try { nodeFs.unlinkSync(dest); } catch {} }
     nodeFs.symlinkSync(target, dest);
     return;
   }
-  if (o.filter && !o.filter(toPath(src), toPath(dest))) return;
-  const parent = p.dirname(toPath(dest));
-  if (parent && parent !== ".") { try { nodeFs.mkdirSync(parent, { recursive: true }); } catch {} }
-  if (o.errorOnExist && !o.force && nodeFs.existsSync(dest)) {
-    throw fsError("ERR_FS_CP_EEXIST", "cp", toPath(dest), "destination already exists");
-  }
-  if (!o.force && o.errorOnExist !== true && nodeFs.existsSync(dest) && o.force === false) return;
   nodeFs.copyFileSync(src, dest);
 }
 nodeFs.cpSync = function (src, dest, options) { cpSyncImpl(src, dest, options); };
