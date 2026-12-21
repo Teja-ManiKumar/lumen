@@ -9,6 +9,42 @@ class TextEncoder {
   }
 }
 
+function utf8ExpectedLen(lead) {
+  if (lead >= 0xc2 && lead <= 0xdf) return 2;
+  if (lead >= 0xe0 && lead <= 0xef) return 3;
+  if (lead >= 0xf0 && lead <= 0xf4) return 4;
+  return 0;
+}
+
+function utf8ValidSecondByte(lead, b) {
+  if (lead === 0xe0) return b >= 0xa0 && b <= 0xbf;
+  if (lead === 0xed) return b >= 0x80 && b <= 0x9f;
+  if (lead === 0xf0) return b >= 0x90 && b <= 0xbf;
+  if (lead === 0xf4) return b >= 0x80 && b <= 0x8f;
+  return b >= 0x80 && b <= 0xbf;
+}
+
+function utf8TrailingStart(bytes) {
+  const len = bytes.length;
+  const maxBack = Math.min(3, len);
+  for (let back = 1; back <= maxBack; back++) {
+    const start = len - back;
+    const lead = bytes[start];
+    const expected = utf8ExpectedLen(lead);
+    if (expected === 0 || back >= expected) continue;
+    let valid = true;
+    for (let i = 1; i < back; i++) {
+      const b = bytes[start + i];
+      if (i === 1 ? !utf8ValidSecondByte(lead, b) : b < 0x80 || b > 0xbf) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return start;
+  }
+  return len;
+}
+
 class TextDecoder {
   constructor(label = "utf-8", options = {}) {
     const l = String(label).toLowerCase();
@@ -19,15 +55,58 @@ class TextDecoder {
     this.encoding = "utf-8";
     this.fatal = !!options.fatal;
     this.ignoreBOM = !!options.ignoreBOM;
+    this._pending = new Uint8Array(0);
+    this._bomSeen = false;
   }
-  decode(input) {
-    if (input === undefined) return "";
-    if (input instanceof ArrayBuffer) input = new Uint8Array(input);
-    else if (input instanceof DataView) {
-      input = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  decode(input, options) {
+    const stream = !!(options && options.stream);
+    let chunk;
+    if (input === undefined) {
+      chunk = new Uint8Array(0);
+    } else if (input instanceof ArrayBuffer) {
+      chunk = new Uint8Array(input);
+    } else if (input instanceof DataView) {
+      chunk = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } else if (ArrayBuffer.isView(input)) {
+      chunk = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } else {
+      return __encoding.decode(input, this.fatal);
     }
-    let s = __encoding.decode(input, this.fatal);
-    if (!this.ignoreBOM && s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+
+    let bytes;
+    if (this._pending.length === 0) {
+      bytes = chunk;
+    } else {
+      bytes = new Uint8Array(this._pending.length + chunk.length);
+      bytes.set(this._pending, 0);
+      bytes.set(chunk, this._pending.length);
+    }
+
+    let toDecode = bytes;
+    if (stream) {
+      const split = utf8TrailingStart(bytes);
+      this._pending = split < bytes.length ? bytes.slice(split) : new Uint8Array(0);
+      toDecode = split < bytes.length ? bytes.subarray(0, split) : bytes;
+    } else {
+      this._pending = new Uint8Array(0);
+    }
+
+    let s = "";
+    try {
+      if (toDecode.length > 0) {
+        s = __encoding.decode(toDecode, this.fatal);
+      }
+    } finally {
+      if (!stream) this._bomSeen = false;
+    }
+
+    if (s.length > 0) {
+      if (!this.ignoreBOM && !this._bomSeen && s.charCodeAt(0) === 0xfeff) {
+        s = s.slice(1);
+      }
+      if (stream) this._bomSeen = true;
+    }
+    if (!stream) this._bomSeen = false;
     return s;
   }
 }
