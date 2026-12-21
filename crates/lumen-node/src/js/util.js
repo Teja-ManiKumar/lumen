@@ -794,12 +794,14 @@ function parseArgs(config) {
       const negatedName = allowNegative && token.name.startsWith("no-")
         ? token.name.slice(3)
         : undefined;
+      const hasNegatedTarget = negatedName !== undefined
+        && Object.prototype.hasOwnProperty.call(options, negatedName);
+      const negatedTargetIsNonBoolean = hasNegatedTarget
+        && optionType(negatedName, options) !== "boolean";
       if (strict) {
         let optionName = token.name;
         if (!Object.prototype.hasOwnProperty.call(options, optionName)) {
-          if (negatedName === undefined ||
-              !Object.prototype.hasOwnProperty.call(options, negatedName) ||
-              optionType(negatedName, options) !== "boolean") {
+          if (negatedName === undefined || !hasNegatedTarget || negatedTargetIsNonBoolean) {
             throw codedError(TypeError, "ERR_PARSE_ARGS_UNKNOWN_OPTION", `Unknown option '${token.rawName}'`);
           }
           optionName = negatedName;
@@ -814,9 +816,16 @@ function parseArgs(config) {
         if (type === "boolean" && token.value != null) {
           throw codedError(TypeError, "ERR_PARSE_ARGS_INVALID_OPTION_VALUE", `Option '${token.rawName}' does not take an argument`);
         }
+        if (negatedTargetIsNonBoolean && token.value === undefined) {
+          throw codedError(
+            TypeError,
+            "ERR_PARSE_ARGS_INVALID_OPTION_VALUE",
+            `Option '${token.rawName}' cannot negate non-boolean option '${negatedName}'`,
+          );
+        }
       }
       let value = token.value;
-      if (negatedName !== undefined && value === undefined) {
+      if (negatedName !== undefined && value === undefined && !negatedTargetIsNonBoolean) {
         token.name = negatedName;
         value = false;
       }
