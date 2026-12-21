@@ -1123,27 +1123,108 @@ __builtins.set("process", globalThis.process);
 }
 
 // ---- node:test --------------------------------------------------------------------------------
-// A minimal runner: tests execute eagerly and surface failures. lumen has no test-reporter
-// integration, so this is just enough for a module that imports node:test to load and run.
+// A minimal runner: tests and lifecycle hooks registered in a turn run sequentially on a microtask
+// so async `before`/`after` hooks execute around tests in declaration order.
 {
-  const test = (name, options, fn) => {
-    const body = typeof options === "function" ? options : fn;
+  const beforeHooks = [];
+  const afterHooks = [];
+  const beforeEachHooks = [];
+  const afterEachHooks = [];
+  const queue = [];
+  let flushScheduled = false;
+  let running = false;
+
+  const hookFn = (options, fn) => (typeof options === "function" ? options : fn);
+
+  const runHook = async (fn, ctx) => {
+    if (typeof fn === "function") await fn(ctx);
+  };
+
+  const flush = async () => {
+    flushScheduled = false;
+    if (running) return;
+    running = true;
     try {
-      const r = body && body({ name, diagnostic() {}, mock: test.mock });
-      return r && typeof r.then === "function" ? r : Promise.resolve();
-    } catch (e) {
-      console.error(`test "${name}" failed:`, e && e.message);
-      return Promise.reject(e);
+      const befores = beforeHooks.splice(0);
+      const afters = afterHooks.splice(0);
+      try {
+        for (const fn of befores) {
+          await runHook(fn);
+        }
+        while (queue.length > 0) {
+          const item = queue.shift();
+          try {
+            for (const fn of beforeEachHooks) {
+              await runHook(fn, item.ctx);
+            }
+            const r = item.body && item.body(item.ctx);
+            if (r && typeof r.then === "function") await r;
+            item.resolve();
+          } catch (e) {
+            console.error(`test "${item.name}" failed:`, e && e.message);
+            item.reject(e);
+          } finally {
+            for (const fn of afterEachHooks) {
+              try {
+                await runHook(fn, item.ctx);
+              } catch (e) {
+                console.error(`afterEach hook failed:`, e && e.message);
+              }
+            }
+          }
+        }
+      } finally {
+        for (const fn of afters) {
+          try {
+            await runHook(fn);
+          } catch (e) {
+            console.error(`after hook failed:`, e && e.message);
+          }
+        }
+      }
+    } finally {
+      running = false;
+      if (queue.length > 0 || beforeHooks.length > 0 || afterHooks.length > 0) {
+        scheduleFlush();
+      }
     }
+  };
+
+  const scheduleFlush = () => {
+    if (!flushScheduled && !running) {
+      flushScheduled = true;
+      Promise.resolve().then(flush);
+    }
+  };
+
+  const test = (name, options, fn) => {
+    const body = hookFn(options, fn);
+    const ctx = { name, diagnostic() {}, mock: test.mock };
+    return new Promise((resolve, reject) => {
+      queue.push({ name, body, ctx, resolve, reject });
+      scheduleFlush();
+    });
   };
   test.test = test;
   test.it = test;
   test.describe = (name, fn) => { if (typeof name === "function") name(); else if (fn) fn(); };
   test.suite = test.describe;
-  test.before = () => {};
-  test.after = () => {};
-  test.beforeEach = () => {};
-  test.afterEach = () => {};
+  test.before = (options, fn) => {
+    const hook = hookFn(options, fn);
+    if (typeof hook === "function") { beforeHooks.push(hook); scheduleFlush(); }
+  };
+  test.after = (options, fn) => {
+    const hook = hookFn(options, fn);
+    if (typeof hook === "function") { afterHooks.push(hook); scheduleFlush(); }
+  };
+  test.beforeEach = (options, fn) => {
+    const hook = hookFn(options, fn);
+    if (typeof hook === "function") beforeEachHooks.push(hook);
+  };
+  test.afterEach = (options, fn) => {
+    const hook = hookFn(options, fn);
+    if (typeof hook === "function") afterEachHooks.push(hook);
+  };
   test.mock = { fn: (impl) => impl || (() => {}), method: () => {}, reset: () => {} };
   __builtins.set("test", test);
 }
