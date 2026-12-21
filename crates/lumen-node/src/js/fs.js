@@ -485,12 +485,18 @@ function cpSyncImpl(src, dest, opts) {
     for (const entry of __fs_native.readdirSync(toPath(src))) {
       cpSyncImpl(p.join(toPath(src), entry), p.join(toPath(dest), entry), o);
     }
+    if (o.preserveTimestamps) {
+      nodeFs.utimesSync(dest, srcStat.atimeMs / 1000, srcStat.mtimeMs / 1000);
+    }
     return;
   }
   if (srcStat.isSymbolicLink() && !o.dereference) {
     const target = nodeFs.readlinkSync(src);
     try { nodeFs.unlinkSync(dest); } catch {}
     nodeFs.symlinkSync(target, dest);
+    if (o.preserveTimestamps) {
+      nodeFs.lutimesSync(dest, srcStat.atimeMs / 1000, srcStat.mtimeMs / 1000);
+    }
     return;
   }
   if (o.filter && !o.filter(toPath(src), toPath(dest))) return;
@@ -501,6 +507,9 @@ function cpSyncImpl(src, dest, opts) {
   }
   if (!o.force && o.errorOnExist !== true && nodeFs.existsSync(dest) && o.force === false) return;
   nodeFs.copyFileSync(src, dest);
+  if (o.preserveTimestamps) {
+    nodeFs.utimesSync(dest, srcStat.atimeMs / 1000, srcStat.mtimeMs / 1000);
+  }
 }
 nodeFs.cpSync = function (src, dest, options) { cpSyncImpl(src, dest, options); };
 nodeFs.cp = function (src, dest, options, cb) {
