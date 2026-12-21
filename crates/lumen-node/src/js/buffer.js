@@ -91,6 +91,106 @@ function stringFromBytes(bytes, enc, start, end) {
   }
 }
 
+function matchesAt(buf, needle, pos) {
+  for (let j = 0; j < needle.length; j++) {
+    if (buf[pos + j] !== needle[j]) return false;
+  }
+  return true;
+}
+
+function bufferSearch(buf, val, byteOffset, encoding, dir) {
+  const len = buf.length;
+  let enc = encoding;
+  let offset;
+  if (typeof byteOffset === "string") {
+    enc = byteOffset;
+    offset = dir ? 0 : len;
+  } else if (byteOffset === undefined) {
+    offset = dir ? 0 : len;
+  } else {
+    offset = Number(byteOffset);
+    if (Number.isNaN(offset)) {
+      offset = dir ? 0 : len;
+    } else if (offset !== Infinity && offset !== -Infinity) {
+      offset = Math.trunc(offset);
+    }
+  }
+
+  let needle;
+  let isUtf16 = false;
+  if (typeof val === "number") {
+    needle = null;
+  } else if (typeof val === "string") {
+    const normalized = normEncoding(enc);
+    isUtf16 = normalized === "utf16le";
+    needle = bytesFromString(val, normalized);
+  } else if (val instanceof Uint8Array) {
+    isUtf16 = enc !== undefined && normEncoding(enc) === "utf16le";
+    needle = val;
+  } else {
+    const err = new TypeError(
+      'The "value" argument must be one of type number or string or an instance of Buffer or Uint8Array.',
+    );
+    err.code = "ERR_INVALID_ARG_TYPE";
+    throw err;
+  }
+
+  if (needle !== null && needle.length === 0) {
+    if (offset < 0) offset += len;
+    if (offset <= 0) return 0;
+    return offset >= len ? len : offset;
+  }
+
+  if (offset === Infinity) {
+    if (dir) return -1;
+    offset = len;
+  } else if (offset === -Infinity) {
+    if (!dir) return -1;
+    offset = 0;
+  } else if (offset < 0) {
+    offset += len;
+    if (offset < 0) {
+      if (!dir) return -1;
+      offset = 0;
+    }
+  }
+
+  if (needle === null) {
+    if (!Number.isFinite(val) || len === 0) return -1;
+    const byte = val & 0xff;
+    if (dir) {
+      for (let i = offset; i < len; i++) {
+        if (buf[i] === byte) return i;
+      }
+      return -1;
+    }
+    for (let i = Math.min(offset, len - 1); i >= 0; i--) {
+      if (buf[i] === byte) return i;
+    }
+    return -1;
+  }
+
+  const stride = isUtf16 ? 2 : 1;
+  if (isUtf16 && (len < 2 || needle.length < 2)) return -1;
+  if (needle.length > len) return -1;
+  const maxStart = len - needle.length;
+  if (dir) {
+    let start = offset;
+    if (isUtf16 && (start & 1)) start++;
+    if (start > maxStart) return -1;
+    for (let i = start; i <= maxStart; i += stride) {
+      if (matchesAt(buf, needle, i)) return i;
+    }
+    return -1;
+  }
+  let start = Math.min(offset, maxStart);
+  if (isUtf16 && (start & 1)) start--;
+  for (let i = start; i >= 0; i -= stride) {
+    if (matchesAt(buf, needle, i)) return i;
+  }
+  return -1;
+}
+
 class Buffer extends Uint8Array {
   static from(value, encOrOffset, length) {
     if (typeof value === "string") return new Buffer(bytesFromString(value, encOrOffset));
@@ -190,6 +290,15 @@ class Buffer extends Uint8Array {
       if (this[i] !== other[i]) return this[i] < other[i] ? -1 : 1;
     }
     return this.length === other.length ? 0 : this.length < other.length ? -1 : 1;
+  }
+  indexOf(value, byteOffset, encoding) {
+    return bufferSearch(this, value, byteOffset, encoding, true);
+  }
+  lastIndexOf(value, byteOffset, encoding) {
+    return bufferSearch(this, value, byteOffset, encoding, false);
+  }
+  includes(value, byteOffset, encoding) {
+    return bufferSearch(this, value, byteOffset, encoding, true) !== -1;
   }
   toJSON() {
     return { type: "Buffer", data: Array.from(this) };
