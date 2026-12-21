@@ -439,14 +439,29 @@ fn op_rm(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value, Value> {
     let recursive = matches!(args.get(1), Some(Value::Bool(true)));
     let force = matches!(args.get(2), Some(Value::Bool(true)));
     let path = std::path::Path::new(&p);
-    let result = if path.is_dir() {
+    let remove_dir = |p: &std::path::Path| {
         if recursive {
-            std::fs::remove_dir_all(path)
+            std::fs::remove_dir_all(p)
         } else {
-            std::fs::remove_dir(path)
+            std::fs::remove_dir(p)
+        }
+    };
+    let stripped = p.trim_end_matches(std::path::is_separator);
+    let has_trailing_sep = p.len() > stripped.len() && !stripped.is_empty();
+    let result = if has_trailing_sep {
+        // Inspect the final component without following it so a symlink with a
+        // trailing slash never enters remove_dir_all and deletes the target's contents.
+        match std::fs::symlink_metadata(stripped) {
+            Ok(meta) if meta.file_type().is_dir() => remove_dir(path),
+            Ok(_) => Err(std::io::Error::from_raw_os_error(20)),
+            Err(e) => Err(e),
         }
     } else {
-        std::fs::remove_file(path)
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_dir() => remove_dir(path),
+            Ok(_) => std::fs::remove_file(path),
+            Err(e) => Err(e),
+        }
     };
     match result {
         Ok(()) => Ok(Value::Undefined),
