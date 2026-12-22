@@ -207,7 +207,10 @@ class URL {
     return this._c.path;
   }
   set pathname(v) {
-    this._recompose({ path: String(v) });
+    // Opaque-path URLs (no authority host and not file:) ignore pathname writes (WHATWG URL).
+    if (this._c.host === "" && this._c.scheme !== "file") return;
+    const p = String(v);
+    this._recompose({ path: p.startsWith("/") ? p : `/${p}` });
   }
   get search() {
     return this._c.query;
