@@ -827,11 +827,12 @@ async function runImportHooks(specifier, parentURL) {
   const hooks = importHooks.slice();
   for (const entry of hooks) await entry.ready;
   const sources = new Map();
+  const isBuiltinKey = (key) => key.startsWith("node:") || key === "bun" || key.startsWith("bun:");
   function fetchSource(name, parent) {
     const [key, source] = __fetchImportSource(name, parent);
-    const url = key.startsWith("node:") ? key : pathToFileUrl(key);
+    const url = isBuiltinKey(key) ? key : pathToFileUrl(key);
     sources.set(url, {key, source});
-    return {url, format: key.startsWith("node:") ? "builtin" : "module"};
+    return {url, format: isBuiltinKey(key) ? "builtin" : "module"};
   }
   const resolve = asyncChain(hooks, "resolve", async (name, ctx) => fetchSource(name, ctx.parentURL));
   const context = {parentURL, conditions:["node", "import", "default"], importAttributes:{}};
@@ -839,7 +840,7 @@ async function runImportHooks(specifier, parentURL) {
   if (typeof url !== "string") throw new TypeError("resolve hook must return a URL");
   const load = asyncChain(hooks, "load", async name => {
     const canonical = sources.has(name) ? name : fetchSource(name, parentURL).url;
-    return {format: canonical.startsWith("node:") ? "builtin" : "module", source: sources.get(canonical).source};
+    return {format: isBuiltinKey(canonical) ? "builtin" : "module", source: sources.get(canonical).source};
   });
   const result = await load(url, {format, importAttributes:context.importAttributes});
   const key = sources.get(url)?.key ?? (url.startsWith("file://") ? fileUrlToPath(url) : url);
@@ -954,15 +955,29 @@ const PROCESS_EXPORTS = [
 // Derive the Node names from the same registry as require(), excluding Bun
 // modules and the duplicate node:module alias.
 const __BUILTIN_NAMES = [...__builtins.keys()].filter(name => name !== "bun" && !name.includes(":"));
+const __BUN_BUILTIN_NAMES = [...__builtins.keys()].filter(name => name === "bun" || name.startsWith("bun:"));
+// Side-effectful getters on Bun construct Redis/S3/SQL/Postgres clients on read, so omit
+// them from eager ESM `export const` bindings; they stay available lazily on the default export.
+const __BUN_LAZY_EXPORTS = new Set(["redis", "s3", "sql", "postgres"]);
 const __esmBuiltinExports = {};
-for (const name of __BUILTIN_NAMES) {
+const __esmEntries = [
+  ...__BUILTIN_NAMES.map(name => [name, "node:" + name]),
+  ...__BUN_BUILTIN_NAMES.map(name => [name, name]),
+];
+for (const [name, key] of __esmEntries) {
   // Reserve disabled names so the ESM resolver cannot fall back to node_modules.
   if (!__allowsBuiltin(name)) {
-    __esmBuiltinExports["node:" + name] = null;
+    __esmBuiltinExports[key] = null;
     continue;
   }
   const m = __builtins.get(name);
-  __esmBuiltinExports["node:" + name] = name === "process" ? PROCESS_EXPORTS : m && (typeof m === "object" || typeof m === "function") ? Object.keys(m) : [];
+  const keys = name === "process"
+    ? PROCESS_EXPORTS
+    : m && (typeof m === "object" || typeof m === "function")
+      ? Object.keys(m)
+      : [];
+  __esmBuiltinExports[key] = name === "bun" ? keys.filter(k => !__BUN_LAZY_EXPORTS.has(k)) : keys;
 }
 globalThis.__esmBuiltinExports = __esmBuiltinExports;
 globalThis.__builtinNames = __BUILTIN_NAMES.join(",");
+globalThis.__esmBuiltinKeys = Object.keys(__esmBuiltinExports).join(",");

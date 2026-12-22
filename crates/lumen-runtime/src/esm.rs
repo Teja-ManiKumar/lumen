@@ -27,8 +27,11 @@ use std::path::{Path, PathBuf};
 pub struct BuiltinModules(pub HashMap<String, Option<String>>);
 
 pub fn builtin_source(name: &str, keys: impl IntoIterator<Item = String>) -> String {
+    let keys: Vec<String> = keys.into_iter().collect();
+    let es_module = keys.iter().any(|k| k == "__esModule") && keys.iter().any(|k| k == "default");
+    let default_expr = if es_module { "__m[\"default\"]" } else { "__m" };
     let mut source = format!(
-        "const __m = globalThis.__esmBuiltin({});\nexport default __m;\n",
+        "const __m = globalThis.__esmBuiltin({});\nexport default {default_expr};\n",
         js_string_literal(name)
     );
     for key in keys {
@@ -39,7 +42,7 @@ pub fn builtin_source(name: &str, keys: impl IntoIterator<Item = String>) -> Str
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_' || c == b'$')
             && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$');
-        if !valid || key == "default" {
+        if !valid || key == "default" || (es_module && key == "__esModule") {
             continue;
         }
         source.push_str("export const ");
@@ -86,7 +89,14 @@ fn resolve(
     builtins: &BuiltinModules,
     attr_type: Option<&str>,
 ) -> Option<(String, String)> {
-    // Builtins: `node:fs` or a bare `fs`/`path`/… name.
+    // Builtins: `node:fs`, bare `fs`/`path`/…, or `bun`/`bun:*`.
+    if let Some(src) = builtins
+        .0
+        .get(specifier)
+        .filter(|_| specifier == "bun" || specifier.starts_with("bun:"))
+    {
+        return Some((specifier.to_owned(), src.clone()?));
+    }
     let bare = specifier.strip_prefix("node:").unwrap_or(specifier);
     if let Some(src) = builtins
         .0
@@ -106,6 +116,7 @@ fn resolve(
         || specifier.starts_with('/')
         || specifier.starts_with('#')
         || specifier.starts_with("node:")
+        || specifier.starts_with("bun:")
     {
         None
     } else {
