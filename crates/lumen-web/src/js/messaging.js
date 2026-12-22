@@ -89,6 +89,8 @@ class MessagePort extends EventTarget {
     this._queue = [];
     this._started = false;
     this._closed = false;
+    this._closeScheduled = false;
+    this._closeTimer = null;
   }
   postMessage(message, options) {
     if (this._closed) return;
@@ -111,11 +113,32 @@ class MessagePort extends EventTarget {
     for (const data of queued) {
       setTimeout(() => this._dispatch(data), 0);
     }
+    if (this._closeScheduled && this._closeTimer !== null && queued.length > 0) {
+      clearTimeout(this._closeTimer);
+      this._closeTimer = setTimeout(() => this._finishClose(), 0);
+    }
   }
   close() {
+    if (this._closed) return;
     this._closed = true;
-    if (this._other) this._other._other = null;
+    const other = this._other;
     this._other = null;
+    this._scheduleClose();
+    if (other) {
+      other._other = null;
+      // Close peer in a task so messages already queued before close() still deliver first.
+      other._scheduleClose();
+    }
+  }
+  _scheduleClose() {
+    if (this._closeScheduled) return;
+    this._closeScheduled = true;
+    this._closeTimer = setTimeout(() => this._finishClose(), 0);
+  }
+  _finishClose() {
+    this._closeTimer = null;
+    this._closed = true;
+    this.dispatchEvent(new Event("close"));
   }
   _deliver(data) {
     if (this._closed) return;
